@@ -1061,7 +1061,7 @@
 
   async function requestImagesAPI(baseURL, apiKey, requestBody, onProgress) {
     const fullURL = baseURL + '/v1/images/generations';
-    if (onProgress) onProgress('正在通过备用接口生成...');
+    if (onProgress) onProgress('正在生成图片，请稍等...');
     const response = await fetch(fullURL, {
       method: 'POST',
       headers: {
@@ -1088,7 +1088,7 @@
 
   async function requestImagesEditAPI(baseURL, apiKey, formData, onProgress) {
     const fullURL = baseURL + '/v1/images/edits';
-    if (onProgress) onProgress('正在通过备用接口生成...');
+    if (onProgress) onProgress('正在生成图片，请稍等...');
     const response = await fetch(fullURL, {
       method: 'POST',
       headers: { 'Authorization': 'Bearer ' + apiKey },
