@@ -1059,150 +1059,6 @@
     return '';
   }
 
-  function walkForImageCall(value) {
-    if (!value) return null;
-    if (Array.isArray(value)) {
-      for (const child of value) {
-        const found = walkForImageCall(child);
-        if (found) return found;
-      }
-      return null;
-    }
-    if (typeof value === 'object') {
-      if (value.type === 'image_generation_call' && value.result) return value;
-      for (const child of Object.values(value)) {
-        const found = walkForImageCall(child);
-        if (found) return found;
-      }
-    }
-    return null;
-  }
-
-  function extractImageResult(raw) {
-    let partialB64 = '';
-    let partialPrompt = '';
-    for (const line of raw.split(/\r?\n/)) {
-      if (!line.startsWith('data: ')) continue;
-      const payload = line.slice(6).trim();
-      if (!payload || payload === '[DONE]') continue;
-      let event;
-      try { event = JSON.parse(payload); } catch { continue; }
-      if (event.type === 'response.image_generation_call.partial_image' && event.partial_image_b64) {
-        partialB64 = event.partial_image_b64;
-        partialPrompt = event.revised_prompt || partialPrompt;
-        continue;
-      }
-      if (event.type === 'response.output_item.done' && event.item?.type === 'image_generation_call') {
-        if (event.item.result) {
-          return { imageB64: event.item.result, revisedPrompt: event.item.revised_prompt || '' };
-        }
-        if (partialB64) {
-          return { imageB64: partialB64, revisedPrompt: partialPrompt };
-        }
-      }
-    }
-    try {
-      const parsed = JSON.parse(raw);
-      const found = walkForImageCall(parsed);
-      if (found?.result) {
-        return { imageB64: found.result, revisedPrompt: found.revised_prompt || '' };
-      }
-    } catch {}
-    if (partialB64) {
-      return { imageB64: partialB64, revisedPrompt: partialPrompt };
-    }
-    return null;
-  }
-
-  async function requestResponsesAPI(baseURL, apiKey, requestBody, onProgress) {
-    let lastError;
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      try {
-        const fullURL = baseURL + '/v1/responses';
-        if (attempt > 1 && onProgress) {
-          onProgress('第 ' + attempt + ' 次重试中...');
-        }
-        const response = await fetch(fullURL, {
-          method: 'POST',
-          headers: {
-            'Authorization': 'Bearer ' + apiKey,
-            'Content-Type': 'application/json',
-            'Accept': 'text/event-stream, application/json'
-          },
-          body: JSON.stringify(requestBody)
-        });
-        if (!response.ok) {
-          const errText = await response.text();
-          let msg = 'HTTP ' + response.status;
-          try {
-            const errJson = JSON.parse(errText);
-            msg = errJson.error?.message || errJson.message || msg;
-          } catch {}
-          const err = new Error(msg);
-          err.httpStatus = response.status;
-          throw err;
-        }
-        if (!response.body) {
-          const raw = await response.text();
-          const result = extractImageResult(raw);
-          return result;
-        }
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let raw = '';
-        let pending = '';
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          const chunk = decoder.decode(value, { stream: true });
-          raw += chunk;
-          pending += chunk;
-          let newline = pending.indexOf('\n');
-          while (newline >= 0) {
-            const line = pending.slice(0, newline).replace(/\r$/, '');
-            pending = pending.slice(newline + 1);
-            if (line.startsWith('data: ')) {
-              const payload = line.slice(6).trim();
-              if (payload && payload !== '[DONE]') {
-                try {
-                  const evt = JSON.parse(payload);
-                  if (evt.type) {
-                    if (onProgress) {
-                      const MAP = {
-                        'response.created': '请求已创建',
-                        'response.in_progress': '模型处理中',
-                        'response.image_generation_call.in_progress': '图片工具已启动',
-                        'response.image_generation_call.generating': '图片正在生成',
-                        'response.image_generation_call.partial_image': '已收到图片数据片段',
-                        'response.output_item.done': '图片生成完成',
-                        'response.completed': '接口已完成'
-                      };
-                      const desc = MAP[evt.type];
-                      if (desc) onProgress(desc);
-                    }
-                  }
-                } catch {}
-              }
-            }
-            newline = pending.indexOf('\n');
-          }
-        }
-        const result = extractImageResult(raw);
-        return result;
-      } catch (err) {
-        lastError = err;
-        if (err.httpStatus === 503) throw err;
-        if (attempt < MAX_ATTEMPTS && isRetryableError(err)) {
-          if (onProgress) onProgress('服务暂时不可用，' + (RETRY_BACKOFF_MS / 1000) + '秒后重试 (' + attempt + '/' + MAX_ATTEMPTS + ')');
-          await new Promise(r => setTimeout(r, RETRY_BACKOFF_MS));
-          continue;
-        }
-        throw err;
-      }
-    }
-    throw lastError;
-  }
-
   async function requestImagesAPI(baseURL, apiKey, requestBody, onProgress) {
     const fullURL = baseURL + '/v1/images/generations';
     if (onProgress) onProgress('正在通过备用接口生成...');
@@ -1340,107 +1196,43 @@
   }
 
   async function textToImage({ prompt, baseURL, apiKey, imageModel, sizeIntent, quality, outputFormat, onProgress }) {
-    const tool = {
-      type: 'image_generation',
-      model: imageModel || 'gpt-image-2',
-      action: 'generate',
-      size: 'auto',
+    const sizeConfig = applySizeIntentToTool({ size: 'auto' }, sizeIntent, imageModel);
+    const enhancedPrompt = enhancePromptWithSizeIntent(prompt, sizeIntent);
+    const imagesBody = {
+      model: imageModel,
+      prompt: enhancedPrompt,
+      n: 1,
+      size: sizeConfig.size === 'auto' ? '1024x1024' : sizeConfig.size,
       quality: quality || 'auto',
       output_format: outputFormat || 'png',
-      moderation: 'low',
-      partial_images: 0
+      response_format: 'b64_json'
     };
-    
-    applySizeIntentToTool(tool, sizeIntent, imageModel);
-    const enhancedPrompt = enhancePromptWithSizeIntent(prompt, sizeIntent);
-    
-    
-    const body = {
-      model: 'gpt-5.5',
-      instructions: 'You are a tool runner. Pass the user prompt to image_generation VERBATIM. DO NOT rewrite, expand, polish, or revise it in any way. Use the exact text the user gave.',
-      input: [{ role: 'user', content: [{ type: 'input_text', text: enhancedPrompt }] }],
-      tools: [tool],
-      tool_choice: { type: 'image_generation' },
-      reasoning: { effort: 'xhigh' },
-      store: false,
-      stream: true
-    };
-    try {
-      return await requestResponsesAPI(baseURL, apiKey, body, onProgress);
-    } catch (err) {
-      if (err.httpStatus === 503) {
-        const imagesBody = {
-          model: imageModel || 'gpt-image-2',
-          prompt: enhancedPrompt,
-          n: 1,
-          size: tool.size === 'auto' ? '1024x1024' : tool.size,
-          quality: quality || 'auto',
-          output_format: outputFormat || 'png',
-          response_format: 'b64_json'
-        };
-        return requestImagesAPI(baseURL, apiKey, imagesBody, onProgress);
-      }
-      throw err;
-    }
+    return requestImagesAPI(baseURL, apiKey, imagesBody, onProgress);
   }
 
   async function imageToImage({ prompt, sourceImages, baseURL, apiKey, imageModel, sizeIntent, quality, outputFormat, onProgress }) {
-    const tool = {
-      type: 'image_generation',
-      model: imageModel || 'gpt-image-2',
-      action: 'edit',
-      size: 'auto',
-      quality: quality || 'auto',
-      output_format: outputFormat || 'png',
-      moderation: 'low',
-      partial_images: 0
-    };
-    
-    applySizeIntentToTool(tool, sizeIntent, imageModel);
+    const sizeConfig = applySizeIntentToTool({ size: 'auto' }, sizeIntent, imageModel);
     const enhancedPrompt = enhancePromptWithSizeIntent(prompt, sizeIntent);
-    
-    
-    const content = [{ type: 'input_text', text: enhancedPrompt }];
-    for (const dataURL of sourceImages) {
-      content.push({ type: 'input_image', image_url: dataURL });
+    const form = new FormData();
+    for (let i = 0; i < sourceImages.length; i++) {
+      const dataURL = sourceImages[i];
+      const base64Part = dataURL.slice(dataURL.indexOf(',') + 1);
+      const mimeType = dataURL.slice(5, dataURL.indexOf(';')) || 'image/png';
+      const ext = mimeType.split('/')[1] || 'png';
+      const binary = atob(base64Part);
+      const bytes = new Uint8Array(binary.length);
+      for (let j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
+      const blob = new Blob([bytes], { type: mimeType });
+      form.append(i === 0 ? 'image' : 'image[]', blob, 'source-' + (i + 1) + '.' + ext);
     }
-    const body = {
-      model: 'gpt-5.5',
-      instructions: 'You are a tool runner. Pass the user prompt to image_generation VERBATIM. DO NOT rewrite, expand, polish, or revise it in any way. Use the exact text the user gave.',
-      input: [{ role: 'user', content }],
-      tools: [tool],
-      tool_choice: { type: 'image_generation' },
-      reasoning: { effort: 'xhigh' },
-      store: false,
-      stream: true
-    };
-    try {
-      return await requestResponsesAPI(baseURL, apiKey, body, onProgress);
-    } catch (err) {
-      if (err.httpStatus === 503) {
-        const form = new FormData();
-        for (let i = 0; i < sourceImages.length; i++) {
-          const dataURL = sourceImages[i];
-          const base64Part = dataURL.slice(dataURL.indexOf(',') + 1);
-          const mimeType = dataURL.slice(5, dataURL.indexOf(';')) || 'image/png';
-          const ext = mimeType.split('/')[1] || 'png';
-          const binary = atob(base64Part);
-          const bytes = new Uint8Array(binary.length);
-          for (let j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
-          const blob = new Blob([bytes], { type: mimeType });
-          form.append(i === 0 ? 'image' : 'image[]', blob, 'source-' + (i + 1) + '.' + ext);
-        }
-        form.append('prompt', enhancedPrompt);
-        form.append('model', imageModel || 'gpt-image-2');
-        form.append('n', '1');
-        form.append('size', tool.size === 'auto' ? '1024x1024' : tool.size);
-        form.append('quality', quality || 'auto');
-        form.append('output_format', outputFormat || 'png');
-        form.append('response_format', 'b64_json');
-        return requestImagesEditAPI(baseURL, apiKey, form, onProgress);
-      }
-      throw err;
-    }
+    form.append('prompt', enhancedPrompt);
+    form.append('model', imageModel);
+    form.append('n', '1');
+    form.append('size', sizeConfig.size === 'auto' ? '1024x1024' : sizeConfig.size);
+    form.append('quality', quality || 'auto');
+    form.append('output_format', outputFormat || 'png');
+    form.append('response_format', 'b64_json');
+    return requestImagesEditAPI(baseURL, apiKey, form, onProgress);
   }
 
   (() => {
