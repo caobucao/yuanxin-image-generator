@@ -10,7 +10,7 @@
 > 元欣 AI 的 iframe 嵌入式图片生成工具
 > 无需配置，嵌入即用
 
-[元欣 AI](https://image.yuanxinai.xyz/) · [相关项目](https://github.com/Wei-Shaw/sub2api)
+[元欣 AI](https://image.yuanxinai.xyz/) · [相关项目](https://api.yuanxinai.xyz/)
 
 </div>
 
@@ -19,7 +19,6 @@
 ## 目录
 
 - [项目简介](#项目简介)
-- [界面展示](#界面展示)
 - [功能特性](#功能特性)
 - [技术架构](#技术架构)
 - [使用方法](#使用方法)
@@ -33,14 +32,6 @@
 ## 项目简介
 
 本项目是一个轻量级的 AI 图片生成前端页面，通过元欣 AI 的自定义菜单嵌入 Sub2API 后台，使用 OpenAI 图片生成接口。
-
----
-
-## 界面展示
-
-### 主页面
-
-![主页面](img/1.png)
 
 ---
 
@@ -114,7 +105,6 @@ php -S localhost:8080
 ├── index.html      # 主页面
 ├── main.js         # 核心逻辑
 ├── styles.css      # 样式文件
-├── img/1.png       # 主页面截图
 ├── deploy/         # Caddy 配置示例
 └── yuanxin-logo.png # 元欣 AI Logo 和站点图标
 ```
@@ -151,7 +141,7 @@ Sub2API 自定义菜单会向 iframe URL 附加认证和嵌入参数：
 
 ## 相关项目
 
-- [sub2api](https://github.com/Wei-Shaw/sub2api) - API 密钥管理与中转服务
+- [sub2api](https://api.yuanxinai.xyz/) - API 密钥管理与中转服务
 
 ---
 

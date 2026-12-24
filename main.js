@@ -484,16 +484,12 @@
 
 
   const SELECT_OPTIONS = {
-    'api-key': [
-      { value: 'pool-gpt', label: '对接中转 · GPT【主推号池】' },
-      { value: 'pool-claude', label: '对接中转 · Claude【备用号池】' },
-      { value: 'direct-gpt4o', label: '直连官方 · GPT-4o' }
+    'api-key': [],
+    'model': [
+      { value: 'gpt-image-2', label: 'gpt-image-2' },
+      { value: 'gpt-image-1.5', label: 'gpt-image-1.5' },
+      { value: 'gpt-image-1', label: 'gpt-image-1' }
     ],
-      'model': [
-        { value: 'gpt-image-2', label: 'gpt-image-2' },
-        { value: 'gpt-image-1.5', label: 'gpt-image-1.5' },
-        { value: 'gpt-image-1', label: 'gpt-image-1' }
-      ],
       'quality': [
         { value: 'auto', label: '自动' },
         { value: 'low', label: '低' },
@@ -540,6 +536,7 @@
       const wrapper = trigger.closest('.relative') || trigger.parentElement;
       const options = SELECT_OPTIONS[optionsKey] || [];
       let currentValue = options[0]?.value || '';
+      trigger.disabled = options.length === 0;
 
       trigger.addEventListener('click', e => {
         e.stopPropagation();
@@ -628,7 +625,7 @@
           }
         });
       } catch (e) {
-        // fallback to hardcoded options
+        // Keep the key selector disabled when the API key request fails.
       }
     }
 
