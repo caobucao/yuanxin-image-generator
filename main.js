@@ -9,36 +9,17 @@
       .trim();
   }
 
-  function cleanURL(value) {
-    const raw = cleanText(value);
-    try {
-      return new URL(raw).origin;
-    } catch {
-      return raw.replace(/\s/g, '').replace(/\/+$/, '');
-    }
-  }
-
   const _urlParams = new URLSearchParams(window.location.search);
   const iframeState = {
     token: cleanText(_urlParams.get('token')),
-    srcHost: cleanURL(_urlParams.get('src_host')),
-    userId: cleanText(_urlParams.get('user_id')),
     isEmbedded: cleanText(_urlParams.get('ui_mode')) === 'embedded'
   };
-  console.log('[生图调试] iframe参数:', {
-    hasToken: !!iframeState.token,
-    tokenLen: iframeState.token.length,
-    srcHost: iframeState.srcHost,
-    userId: iframeState.userId,
-    isEmbedded: iframeState.isEmbedded
-  });
 
   (function initDarkMode() {
     const root = document.documentElement;
 
     function applyTheme(isDark) {
       root.setAttribute('data-theme', isDark ? 'dark' : 'light');
-      console.log('[深色模式]', isDark ? '深色' : '浅色');
     }
 
     function getSystemDark() {
@@ -66,9 +47,7 @@
             }
           }
         }
-      } catch (e) {
-        console.log('[深色模式] 无法访问父级窗口:', e.message);
-      }
+      } catch {}
       return null;
     }
 
@@ -95,11 +74,8 @@
           attributes: true,
           attributeFilter: ['data-theme', 'class', 'style']
         });
-        console.log('[深色模式] 已监听父级窗口变化');
       }
-    } catch (e) {
-      console.log('[深色模式] 无法监听父级窗口:', e.message);
-    }
+    } catch {}
 
     try {
       if (window.matchMedia) {
@@ -114,19 +90,16 @@
         } else if (mediaQuery.addListener) {
           mediaQuery.addListener(handler);
         }
-        console.log('[深色模式] 已监听系统主题变化');
       }
-    } catch (e) {
-      console.log('[深色模式] 无法监听系统主题:', e.message);
-    }
+    } catch {}
 
     window.addEventListener('focus', syncTheme);
     setInterval(syncTheme, 2000);
   })();
 
   async function callSub2API(path) {
-    if (!iframeState.token || !iframeState.srcHost) return null;
-    const url = new URL(path, iframeState.srcHost + '/').toString();
+    if (!iframeState.token || !iframeState.isEmbedded) return null;
+    const url = new URL(path, window.location.origin + '/').toString();
     const resp = await fetch(url, {
       headers: {
         'Authorization': 'Bearer ' + iframeState.token,
@@ -471,24 +444,17 @@
   function applySizeIntentToTool(tool, sizeIntent, modelID) {
     const capabilities = getGPTModelCapabilities(modelID);
     
-    console.log('[生图调试] ===== 尺寸应用 =====');
-    console.log('[生图调试] 模型ID:', modelID);
-    console.log('[生图调试] 模型能力:', JSON.stringify(capabilities, null, 2));
-    console.log('[生图调试] 期望尺寸:', sizeIntent.size);
     
     if (sizeIntent.size === 'auto') {
       tool.size = 'auto';
-      console.log('[生图调试] 结果: 自动模式，使用auto');
       return tool;
     }
     
     if (capabilities.supportedSizes.includes(sizeIntent.size)) {
       tool.size = sizeIntent.size;
-      console.log('[生图调试] 结果: 模型直接支持，使用', tool.size);
       return tool;
     }
     
-    console.log('[生图调试] 模型不直接支持', sizeIntent.size, '，开始降级...');
     
     const scale = Math.min(
       capabilities.maxResolution / sizeIntent.width,
@@ -501,10 +467,6 @@
     const roundTo64 = (n) => Math.round(n / 64) * 64;
     tool.size = `${roundTo64(scaledWidth)}x${roundTo64(scaledHeight)}`;
     
-    console.log('[生图调试] 缩放比例:', scale.toFixed(4));
-    console.log('[生图调试] 缩放后:', scaledWidth + 'x' + scaledHeight);
-    console.log('[生图调试] 对齐64后:', tool.size);
-    console.log('[生图调试] 最终降级: ' + sizeIntent.size + ' -> ' + tool.size + ' (模型最大' + capabilities.maxResolution + ')');
     return tool;
   }
 
@@ -520,7 +482,6 @@
     return `${prompt}, ${sizeIntent.promptEnhancement}`;
   }
 
-  console.log('[生图调试] SizeIntent模块已加载');
 
   const SELECT_OPTIONS = {
     'api-key': [
@@ -652,7 +613,6 @@
           value: cleanText(item.key),
           label: cleanText(item.name || item.key || '未命名密钥')
         }));
-        console.log('[生图调试] 获取到API密钥数量:', apiKeys.length, apiKeys.map(k => ({ label: k.label, valueLen: k.value.length })));
 
         if (apiKeys.length > 0) {
           SELECT_OPTIONS['api-key'] = apiKeys;
@@ -973,13 +933,6 @@
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
         const fullURL = baseURL + '/v1/responses';
-        const maskedKey = apiKey ? (apiKey.slice(0, 8) + '****' + apiKey.slice(-4)) : 'null';
-        console.groupCollapsed('[生图调试] 第 ' + attempt + ' 次请求');
-        console.log('请求地址:', fullURL);
-        console.log('API Key:', maskedKey);
-        console.log('请求体:', JSON.stringify(requestBody, null, 2));
-        console.groupEnd();
-
         if (attempt > 1 && onProgress) {
           onProgress('第 ' + attempt + ' 次重试中...');
         }
@@ -992,15 +945,12 @@
           },
           body: JSON.stringify(requestBody)
         });
-        console.log('[生图调试] 响应状态:', response.status, response.statusText);
         if (!response.ok) {
           const errText = await response.text();
-          console.error('[生图调试] 错误响应原文:', errText);
           let msg = 'HTTP ' + response.status;
           try {
             const errJson = JSON.parse(errText);
             msg = errJson.error?.message || errJson.message || msg;
-            console.error('[生图调试] 错误JSON:', errJson);
           } catch {}
           const err = new Error(msg);
           err.httpStatus = response.status;
@@ -1008,9 +958,7 @@
         }
         if (!response.body) {
           const raw = await response.text();
-          console.log('[生图调试] 非流式响应原文(前2000字符):', raw.slice(0, 2000));
           const result = extractImageResult(raw);
-          console.log('[生图调试] 提取结果:', result ? '成功(有imageB64)' : '失败(null)');
           return result;
         }
         const reader = response.body.getReader();
@@ -1033,7 +981,6 @@
                 try {
                   const evt = JSON.parse(payload);
                   if (evt.type) {
-                    console.log('[生图调试] SSE事件:', evt.type, evt.error ? '| 错误:' + JSON.stringify(evt.error) : '');
                     if (onProgress) {
                       const MAP = {
                         'response.created': '请求已创建',
@@ -1054,14 +1001,10 @@
             newline = pending.indexOf('\n');
           }
         }
-        console.log('[生图调试] SSE流总长度:', raw.length, '字符');
-        console.log('[生图调试] SSE流原文(前3000字符):', raw.slice(0, 3000));
         const result = extractImageResult(raw);
-        console.log('[生图调试] 提取结果:', result ? '成功(有imageB64)' : '失败(null)');
         return result;
       } catch (err) {
         lastError = err;
-        console.error('[生图调试] 第 ' + attempt + ' 次请求失败:', err.message, 'httpStatus:', err.httpStatus || 'N/A');
         if (err.httpStatus === 503) throw err;
         if (attempt < MAX_ATTEMPTS && isRetryableError(err)) {
           if (onProgress) onProgress('服务暂时不可用，' + (RETRY_BACKOFF_MS / 1000) + '秒后重试 (' + attempt + '/' + MAX_ATTEMPTS + ')');
@@ -1076,8 +1019,6 @@
 
   async function requestImagesAPI(baseURL, apiKey, requestBody, onProgress) {
     const fullURL = baseURL + '/v1/images/generations';
-    const maskedKey = apiKey ? (apiKey.slice(0, 8) + '****' + apiKey.slice(-4)) : 'null';
-    console.log('[生图调试] 回退到 Images API:', fullURL);
     if (onProgress) onProgress('正在通过备用接口生成...');
     const response = await fetch(fullURL, {
       method: 'POST',
@@ -1087,10 +1028,8 @@
       },
       body: JSON.stringify(requestBody)
     });
-    console.log('[生图调试] Images API 响应状态:', response.status);
     if (!response.ok) {
       const errText = await response.text();
-      console.error('[生图调试] Images API 错误:', errText);
       let msg = 'HTTP ' + response.status;
       try { msg = JSON.parse(errText).error?.message || msg; } catch {}
       const err = new Error(msg);
@@ -1098,7 +1037,6 @@
       throw err;
     }
     const data = await response.json();
-    console.log('[生图调试] Images API 返回数据结构:', Object.keys(data));
     const first = data.data?.[0];
     if (!first?.b64_json) {
       throw new Error('Images API 未返回可用图片数据');
@@ -1108,17 +1046,14 @@
 
   async function requestImagesEditAPI(baseURL, apiKey, formData, onProgress) {
     const fullURL = baseURL + '/v1/images/edits';
-    console.log('[生图调试] 回退到 Images Edit API:', fullURL);
     if (onProgress) onProgress('正在通过备用接口生成...');
     const response = await fetch(fullURL, {
       method: 'POST',
       headers: { 'Authorization': 'Bearer ' + apiKey },
       body: formData
     });
-    console.log('[生图调试] Images Edit API 响应状态:', response.status);
     if (!response.ok) {
       const errText = await response.text();
-      console.error('[生图调试] Images Edit API 错误:', errText);
       let msg = 'HTTP ' + response.status;
       try { msg = JSON.parse(errText).error?.message || msg; } catch {}
       const err = new Error(msg);
@@ -1185,7 +1120,6 @@
     if (!selectedLabel) return null;
     const options = SELECT_OPTIONS['api-key'] || [];
     const match = options.find(o => o.label === selectedLabel);
-    console.log('[生图调试] 选中的密钥:', { selectedLabel, matched: !!match, allOptions: options.map(o => o.label) });
     return match ? match.value : null;
   }
 
@@ -1213,15 +1147,8 @@
     const tierBtn = panel.querySelector('.tier-btn-active');
     const resolutionTier = tierBtn?.dataset?.tier || 'auto';
     
-    console.log('[生图调试] ===== 参数解析 =====');
-    console.log('[生图调试] 画面比例:', ratio);
-    console.log('[生图调试] 分辨率档位:', resolutionTier);
-    console.log('[生图调试] 模型:', model);
-    console.log('[生图调试] 质量:', quality);
-    console.log('[生图调试] 输出格式:', outputFormat);
     
     const sizeIntent = buildSizeIntent(ratio, resolutionTier);
-    console.log('[生图调试] SizeIntent:', JSON.stringify(sizeIntent, null, 2));
     
     const range = panel.querySelector('.image-range');
     const count = range ? parseInt(range.value) || 1 : 1;
@@ -1243,11 +1170,6 @@
     applySizeIntentToTool(tool, sizeIntent, imageModel);
     const enhancedPrompt = enhancePromptWithSizeIntent(prompt, sizeIntent);
     
-    console.log('[生图调试] ===== 最终请求 =====');
-    console.log('[生图调试] tool.size:', tool.size);
-    console.log('[生图调试] tool.model:', tool.model);
-    console.log('[生图调试] tool.quality:', tool.quality);
-    console.log('[生图调试] enhancedPrompt:', enhancedPrompt);
     
     const body = {
       model: 'gpt-5.5',
@@ -1263,7 +1185,6 @@
       return await requestResponsesAPI(baseURL, apiKey, body, onProgress);
     } catch (err) {
       if (err.httpStatus === 503) {
-        console.log('[生图调试] Responses API 返回503，自动回退到 Images API');
         const imagesBody = {
           model: imageModel || 'gpt-image-2',
           prompt: enhancedPrompt,
@@ -1294,7 +1215,6 @@
     applySizeIntentToTool(tool, sizeIntent, imageModel);
     const enhancedPrompt = enhancePromptWithSizeIntent(prompt, sizeIntent);
     
-    console.log('[生图调试] 图生图应用SizeIntent后tool:', { size: tool.size });
     
     const content = [{ type: 'input_text', text: enhancedPrompt }];
     for (const dataURL of sourceImages) {
@@ -1314,7 +1234,6 @@
       return await requestResponsesAPI(baseURL, apiKey, body, onProgress);
     } catch (err) {
       if (err.httpStatus === 503) {
-        console.log('[生图调试] Responses API 返回503，自动回退到 Images Edit API');
         const form = new FormData();
         for (let i = 0; i < sourceImages.length; i++) {
           const dataURL = sourceImages[i];
@@ -1401,7 +1320,7 @@
           if (progressEl) progressEl.textContent = desc;
         }
 
-        const baseURL = iframeState.srcHost || '';
+        const baseURL = window.location.origin;
 
         try {
           const tasks = [];
@@ -1427,7 +1346,6 @@
               successfulResults.push({ ...result, index });
             } else {
               failedIndices.push(index);
-              console.error('[生图调试] 图片 ' + (index + 1) + ' 生成失败:', result?.error || '无图片数据');
             }
           });
 
@@ -1591,13 +1509,10 @@
         if (e.name === 'QuotaExceededError' || e.code === 22) {
           if (history.length > 1) {
             history.pop();
-            console.warn('[历史记录] 存储空间不足，已移除最旧记录，剩余 ' + history.length + ' 条');
           } else {
-            console.error('[历史记录] 存储空间严重不足，无法保存');
             break;
           }
         } else {
-          console.error('[历史记录] 存储失败:', e.message);
           break;
         }
       }

@@ -1,16 +1,16 @@
 <div align="center">
 
-# 蓝鹰AI - 在线图片生成
+# 元欣 AI - 在线图片生成
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![HTML5](https://img.shields.io/badge/HTML5-E34F26?logo=html5&logoColor=white)
 ![CSS3](https://img.shields.io/badge/CSS3-1572B6?logo=css3&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)
 
-> 专为 [sub2api](https://github.com/Wei-Shaw/sub2api) 项目打造的 iframe 嵌入式 AI 图片生成工具  
+> 元欣 AI 的 iframe 嵌入式图片生成工具
 > 无需配置，嵌入即用
 
-[在线演示](https://text.ahg.codes/) · [报告问题](https://github.com/Wei-Shaw/sub2api/issues) · [相关项目](https://github.com/Wei-Shaw/sub2api)
+[元欣 AI](https://image.yuanxinai.xyz/) · [相关项目](https://github.com/Wei-Shaw/sub2api)
 
 </div>
 
@@ -32,7 +32,7 @@
 
 ## 项目简介
 
-本项目是一个轻量级的 AI 图片生成前端页面，专门为 sub2api 项目设计，通过 iframe 嵌入方式集成到 sub2api 后台，实现无缝使用 OpenAI 图片生成功能。
+本项目是一个轻量级的 AI 图片生成前端页面，通过元欣 AI 的自定义菜单嵌入 Sub2API 后台，使用 OpenAI 图片生成接口。
 
 ---
 
@@ -41,10 +41,6 @@
 ### 主页面
 
 ![主页面](img/1.png)
-
-### 嵌入到 sub2api 的样式
-
-![嵌入到sub2api的样式](img/2.png)
 
 ---
 
@@ -86,13 +82,13 @@
 
 ### 方式一：嵌入到 sub2api（推荐）
 
-在 sub2api 后台的 **iframe 设置** 页面，添加以下地址：
+在元欣 AI 的系统设置中打开 **通用设置**，添加自定义菜单并填写以下页面 URL：
 
 ```
-https://text.ahg.codes
+https://image.yuanxinai.xyz/
 ```
 
-保存后即可在后台直接使用图片生成功能。
+菜单页面通过 iframe 加载。API 请求使用图片站同源路径，并由服务器转发至本机 Sub2API 服务。
 
 ### 方式二：本地部署
 
@@ -118,26 +114,28 @@ php -S localhost:8080
 ├── index.html      # 主页面
 ├── main.js         # 核心逻辑
 ├── styles.css      # 样式文件
-├── img/
-│   ├── 1.png       # 主页面截图
-│   └── 2.png       # 嵌入样式截图
-└── loog.png        # Logo 图标
+├── img/1.png       # 主页面截图
+├── deploy/         # Caddy 配置示例
+└── yuanxin-logo.png # 元欣 AI Logo 和站点图标
 ```
 
 ---
 
 ## 工作原理
 
-本页面通过 URL 参数从 sub2api 获取认证信息：
+Sub2API 自定义菜单会向 iframe URL 附加认证和嵌入参数：
 
 | 参数 | 说明 |
 |:-----|:-----|
 | `token` | 用户认证令牌 |
-| `src_host` | sub2api 服务地址 |
-| `user_id` | 用户 ID |
+| `user_id` | 用户 ID。图片页面不使用此值 |
+| `src_host` | Sub2API 来源地址。图片页面不使用它选择 API 目标 |
+| `src_url` | Sub2API 来源页面地址。图片页面不使用此值 |
+| `theme` | 嵌入页面主题 |
+| `lang` | 界面语言 |
 | `ui_mode` | 界面模式（embedded） |
 
-页面加载后会自动调用 sub2api 的 `/api/v1/keys` 接口获取可用的 API 密钥列表，用户选择密钥后即可开始生成图片。
+页面保留 Sub2API 写入 iframe URL 的参数，并使用其中的 `token` 和 `ui_mode` 完成嵌入鉴权判断。API 密钥列表从同源 `/api/v1/keys` 获取，文生图和图生图请求发往同源 `/v1/` 路径。部署时由 Caddy 将 `/api/` 和 `/v1/` 转发至 `127.0.0.1:8080`，浏览器不需要跨域访问 Sub2API。
 
 ---
 
@@ -161,10 +159,6 @@ php -S localhost:8080
 
 ## 许可证
 
-MIT License
-
-Copyright (c) 2024 蓝鹰AI
-
-![Footer](https://img.shields.io/badge/ Made_with_❤️-by_蓝鹰AI-blue)
+上游项目说明采用 MIT License。上游版权声明保留在 [NOTICE.md](NOTICE.md)。
 
 </div>

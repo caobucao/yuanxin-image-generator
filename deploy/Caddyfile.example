@@ -1,0 +1,17 @@
+image.yuanxinai.xyz {
+	@sub2api_api path /api/* /v1/*
+	handle @sub2api_api {
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	handle {
+		root * /opt/yuanxin-image-generator
+		header {
+			Cache-Control "no-store"
+			Content-Security-Policy "frame-ancestors 'self' https://api.yuanxinai.xyz"
+			Referrer-Policy "no-referrer"
+			X-Content-Type-Options "nosniff"
+		}
+		file_server
+	}
+}

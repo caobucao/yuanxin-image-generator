@@ -142,14 +142,41 @@ h3 {
   backdrop-filter: none;
 }
 
-.image-tabs {
+.image-toolbar {
   display: flex;
   flex: 0 0 auto;
-  gap: 4px;
   align-items: center;
   border-bottom: 1px solid rgba(226, 232, 240, 0.68);
   padding: 0 clamp(12px, 1.4vw, 18px);
   background: rgba(255, 255, 255, 0.58);
+}
+
+.app-brand {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  margin-right: clamp(8px, 1vw, 14px);
+  color: #0f766e;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.app-brand img {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.image-tabs {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
 }
 
 .image-tab {
@@ -1127,6 +1154,14 @@ h3 {
 }
 
 @media (max-width: 520px) {
+  .app-brand span {
+    display: none;
+  }
+
+  .app-brand {
+    margin-right: 4px;
+  }
+
   .image-controls {
     grid-template-columns: 1fr;
   }
