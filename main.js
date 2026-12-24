@@ -484,11 +484,12 @@
 
 
   const SELECT_OPTIONS = {
-    'api-key': [],
+	'api-key': [],
     'model': [
-      { value: 'gpt-image-2', label: 'gpt-image-2' },
-      { value: 'gpt-image-1.5', label: 'gpt-image-1.5' },
-      { value: 'gpt-image-1', label: 'gpt-image-1' }
+      { value: 'gpt-image-2.5-flare', label: 'gpt-image-2.5-flare' },
+      { value: 'gpt-image-2.5-sunburst', label: 'gpt-image-2.5-sunburst' },
+	  { value: 'gpt-image-2.6-flare', label: 'gpt-image-2.6-flare' },
+	  { value: 'gpt-image-2.6-sunburst', label: 'gpt-image-2.6-sunburst' },
     ],
       'quality': [
         { value: 'auto', label: '自动' },
@@ -535,8 +536,8 @@
       if (!trigger) return;
       const wrapper = trigger.closest('.relative') || trigger.parentElement;
       const options = SELECT_OPTIONS[optionsKey] || [];
-      let currentValue = options[0]?.value || '';
-      trigger.disabled = options.length === 0;
+      let currentValue = options.find(opt => opt.label === trigger.querySelector('.select-value')?.textContent?.trim())?.value || options[0]?.value || '';
+	  trigger.disabled = options.length === 0;
 
       trigger.addEventListener('click', e => {
         e.stopPropagation();
@@ -856,13 +857,13 @@
   function getErrorHint(err) {
     const msg = (err.message || '').toLowerCase();
     if (msg.includes('moderation_blocked') || msg.includes('content_policy_violation'))
-      return '上游内容审核拦截，提示词可能包含违规内容';
+      return '内容审核拦截，提示词可能包含违规内容';
     if (msg.includes('rate_limit_exceeded'))
-      return '上游限速，请稍后再试';
+      return '限速，请稍后再试';
     if (msg.includes('insufficient_quota') || msg.includes('billing_hard_limit_reached'))
-      return '上游账户额度不足，请更换 API 密钥';
+      return '账户额度不足，请更换 API 密钥';
     if (msg.includes('model_not_found'))
-      return '上游找不到指定模型，请检查模型配置';
+      return 'ApiKey找不到指定模型，请检查模型配置';
     if (msg.includes('service temporarily unavailable'))
       return '服务暂时不可用，已自动重试';
     if (msg.includes('524') || msg.includes('504') || msg.includes('gateway time-out'))
