@@ -125,7 +125,7 @@ Sub2API 自定义菜单会向 iframe URL 附加认证和嵌入参数：
 | `lang` | 界面语言 |
 | `ui_mode` | 界面模式（embedded） |
 
-页面保留 Sub2API 写入 iframe URL 的参数，并使用其中的 `token` 和 `ui_mode` 完成嵌入鉴权判断。API 密钥列表从同源 `/api/v1/keys` 获取，文生图和图生图请求发往同源 `/v1/` 路径。部署时由 Caddy 将 `/api/` 和 `/v1/` 转发至 `127.0.0.1:8080`，浏览器不需要跨域访问 Sub2API。
+页面保留 Sub2API 写入 iframe URL 的参数，并使用其中的 `token` 和 `ui_mode` 完成嵌入鉴权判断。页面先从同源 `/api/v1/groups/available` 筛选允许图片生成的分组，再分别请求 `/api/v1/keys?group_id=...` 并合并密钥。文生图和图生图请求发往同源 `/v1/` 路径。部署时由 Caddy 将 `/api/` 和 `/v1/` 转发至 `127.0.0.1:8080`，浏览器不需要跨域访问 Sub2API。
 
 ---
 

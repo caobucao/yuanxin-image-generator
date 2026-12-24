@@ -484,6 +484,9 @@ h3 {
 }
 
 .advanced-panel[open] {
+  position: relative;
+  z-index: 5;
+  overflow: visible;
   border-color: rgba(20, 184, 166, 0.45);
   background: #ffffff;
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
@@ -528,6 +531,7 @@ h3 {
 
 .advanced-panel[open] .advanced-body {
   height: auto;
+  overflow: visible;
   padding-bottom: clamp(9px, 1.35vh, 12px);
   opacity: 1;
   transform: translateY(0);
@@ -1307,11 +1311,8 @@ h3 {
 }
 
 .select-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 100;
+  position: fixed;
+  z-index: 1000;
   max-height: 220px;
   overflow-y: auto;
   border: 1px solid #e2e8f0;

@@ -97,9 +97,11 @@
     setInterval(syncTheme, 2000);
   })();
 
+  const SUB2API_BASE_URL = window.location.origin;
+
   async function callSub2API(path) {
     if (!iframeState.token || !iframeState.isEmbedded) return null;
-    const url = new URL(path, window.location.origin + '/').toString();
+    const url = new URL(path, SUB2API_BASE_URL + '/').toString();
     const resp = await fetch(url, {
       headers: {
         'Authorization': 'Bearer ' + iframeState.token,
@@ -510,17 +512,44 @@
     const modelRequestVersions = new WeakMap();
     const preferredModel = 'gpt-image-2.6-sunburst';
 
+    function positionDropdown(dropdown) {
+      if (!dropdown?.menu || !dropdown.trigger?.isConnected) return;
+
+      const rect = dropdown.trigger.getBoundingClientRect();
+      const gap = 4;
+      const viewportPadding = 8;
+      const spaceBelow = window.innerHeight - rect.bottom - gap - viewportPadding;
+      const spaceAbove = rect.top - gap - viewportPadding;
+      const openAbove = spaceBelow < 180 && spaceAbove > spaceBelow;
+      const availableSpace = Math.max(56, openAbove ? spaceAbove : spaceBelow);
+
+      dropdown.menu.style.left = Math.round(rect.left) + 'px';
+      dropdown.menu.style.width = Math.round(rect.width) + 'px';
+      dropdown.menu.style.maxHeight = Math.floor(availableSpace) + 'px';
+
+      const menuHeight = dropdown.menu.getBoundingClientRect().height;
+      const top = openAbove
+        ? rect.top - gap - menuHeight
+        : rect.bottom + gap;
+      dropdown.menu.style.top = Math.max(viewportPadding, Math.min(
+        window.innerHeight - viewportPadding - menuHeight,
+        top
+      )) + 'px';
+    }
+
     function closeDropdown() {
       if (openDropdown) {
-        openDropdown.classList.remove('select-open');
-        const menu = openDropdown.querySelector('.select-menu');
-        if (menu) menu.remove();
+        openDropdown.wrapper.classList.remove('select-open');
+        openDropdown.trigger.setAttribute('aria-expanded', 'false');
+        openDropdown.menu.remove();
+        window.removeEventListener('resize', openDropdown.reposition);
+        window.removeEventListener('scroll', openDropdown.reposition, true);
         openDropdown = null;
       }
     }
 
     document.addEventListener('click', e => {
-      if (openDropdown && !openDropdown.contains(e.target)) {
+      if (openDropdown && !openDropdown.wrapper.contains(e.target) && !openDropdown.menu.contains(e.target)) {
         closeDropdown();
       }
     });
@@ -558,7 +587,7 @@
         e.stopPropagation();
         const options = getFieldOptions(field, optionsKey);
         if (trigger.disabled || options.length === 0) return;
-        if (openDropdown === wrapper) {
+        if (openDropdown?.wrapper === wrapper) {
           closeDropdown();
           return;
         }
@@ -581,9 +610,20 @@
           menu.appendChild(item);
         });
 
+        const dropdown = {
+          wrapper,
+          trigger,
+          menu,
+          reposition: null
+        };
+        dropdown.reposition = () => positionDropdown(dropdown);
         wrapper.classList.add('select-open');
-        wrapper.appendChild(menu);
-        openDropdown = wrapper;
+        trigger.setAttribute('aria-expanded', 'true');
+        document.body.appendChild(menu);
+        openDropdown = dropdown;
+        window.addEventListener('resize', dropdown.reposition);
+        window.addEventListener('scroll', dropdown.reposition, true);
+        positionDropdown(dropdown);
 
         const firstItem = menu.querySelector('.select-option');
         if (firstItem) firstItem.focus();
@@ -651,7 +691,7 @@
 
       setModelStatus(panel, '正在加载模型…');
       try {
-        const response = await fetch(new URL('/v1/models', window.location.origin).toString(), {
+        const response = await fetch(new URL('/v1/models', SUB2API_BASE_URL).toString(), {
           headers: {
             'Authorization': 'Bearer ' + apiKey,
             'Accept': 'application/json'
@@ -680,23 +720,83 @@
       }
     }
 
+    function getResponseItems(payload) {
+      const data = payload?.data;
+      if (Array.isArray(data)) return data;
+      if (Array.isArray(data?.items)) return data.items;
+      return [];
+    }
+
+    async function fetchKeysForGroup(groupId) {
+      const pageSize = 100;
+      const items = [];
+      let page = 1;
+
+      while (true) {
+        const query = new URLSearchParams({
+          group_id: String(groupId),
+          page: String(page),
+          page_size: String(pageSize)
+        });
+        const payload = await callSub2API('/api/v1/keys?' + query.toString());
+        const pageItems = getResponseItems(payload);
+        items.push(...pageItems);
+
+        const pages = Number(payload?.data?.pages);
+        if (Number.isFinite(pages) && pages > 0 ? page >= pages : pageItems.length < pageSize) {
+          break;
+        }
+        if (pageItems.length === 0) break;
+        page += 1;
+      }
+
+      return items;
+    }
+
     async function fetchAndPopulateApiKeys() {
       const panels = [$('#panel-text'), $('#panel-image')].filter(Boolean);
       panels.forEach(panel => setModelStatus(panel, '请在元欣 AI 菜单中打开'));
       if (!iframeState.isEmbedded || !iframeState.token) return;
 
       try {
-        const resp = await callSub2API('/api/v1/keys');
-        const items = resp?.data?.items || resp?.data || [];
-        if (!Array.isArray(items) || items.length === 0) {
+        const groupsResponse = await callSub2API('/api/v1/groups/available');
+        const imageGroups = getResponseItems(groupsResponse)
+          .filter(group => group?.allow_image_generation === true && Number.isFinite(Number(group?.id)))
+          .filter((group, index, groups) => groups.findIndex(item => String(item.id) === String(group.id)) === index);
+
+        if (imageGroups.length === 0) {
+          panels.forEach(panel => setModelStatus(panel, '未找到支持图片生成的分组'));
+          return;
+        }
+
+        const groupResults = await Promise.allSettled(
+          imageGroups.map(group => fetchKeysForGroup(group.id))
+        );
+        const successfulResults = groupResults.filter(result => result.status === 'fulfilled');
+        if (successfulResults.length === 0) {
+          panels.forEach(panel => setModelStatus(panel, '生图分组密钥加载失败，请刷新重试'));
+          return;
+        }
+
+        const items = successfulResults.flatMap(result => result.value);
+        if (groupResults.some(result => result.status === 'rejected')) {
+          showToast('部分生图分组密钥加载失败', 'error');
+        }
+        if (items.length === 0) {
           panels.forEach(panel => setModelStatus(panel, '未找到可用 API 密钥'));
           return;
         }
 
-        const apiKeys = items.map(item => ({
-          value: cleanText(item.key),
-          label: cleanText(item.name || item.key || '未命名密钥')
-        })).filter(item => item.value);
+        const uniqueKeys = new Map();
+        items.forEach(item => {
+          const value = cleanText(item?.key);
+          if (!value || (item?.status && item.status !== 'active') || uniqueKeys.has(value)) return;
+          uniqueKeys.set(value, {
+            value,
+            label: cleanText(item.name || item.key || '未命名密钥')
+          });
+        });
+        const apiKeys = Array.from(uniqueKeys.values());
 
         if (apiKeys.length === 0) {
           panels.forEach(panel => setModelStatus(panel, '未找到可用 API 密钥'));
