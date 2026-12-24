@@ -129,16 +129,9 @@ Sub2API 自定义菜单会向 iframe URL 附加认证和嵌入参数：
 
 ---
 
-## 当前模型选项
+## 模型列表
 
-页面当前提供以下模型名称。实际能否调用取决于元欣 AI API 服务端的模型配置。
-
-| 模型名称 |
-|:---------|
-| `gpt-image-2.5-flare` |
-| `gpt-image-2.5-sunburst` |
-| `gpt-image-2.6-flare` |
-| `gpt-image-2.6-sunburst` |
+嵌入元欣 AI 后，页面会使用当前选中的 API Key 请求同源 `/v1/models`，并按接口返回内容显示模型。可用模型由该 API Key 所属分组的模型白名单控制。页面优先选择 `gpt-image-2.6-sunburst`，该模型不可用时选择接口返回的第一个模型。
 
 ---
 

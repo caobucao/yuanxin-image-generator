@@ -485,12 +485,6 @@
 
   const SELECT_OPTIONS = {
 	'api-key': [],
-    'model': [
-      { value: 'gpt-image-2.5-flare', label: 'gpt-image-2.5-flare' },
-      { value: 'gpt-image-2.5-sunburst', label: 'gpt-image-2.5-sunburst' },
-	  { value: 'gpt-image-2.6-flare', label: 'gpt-image-2.6-flare' },
-	  { value: 'gpt-image-2.6-sunburst', label: 'gpt-image-2.6-sunburst' },
-    ],
       'quality': [
         { value: 'auto', label: '自动' },
         { value: 'low', label: '低' },
@@ -508,9 +502,13 @@
         { value: 'jpeg', label: 'JPEG' }
       ]
     };
+  const SELECT_VALUES = new WeakMap();
 
   (() => {
     let openDropdown = null;
+    const panelModels = new WeakMap();
+    const modelRequestVersions = new WeakMap();
+    const preferredModel = 'gpt-image-2.6-sunburst';
 
     function closeDropdown() {
       if (openDropdown) {
@@ -531,16 +529,35 @@
       if (e.key === 'Escape') closeDropdown();
     });
 
-    function createSelect(field, optionsKey) {
+    function getFieldOptions(field, optionsKey) {
+      if (optionsKey === 'model') {
+        return panelModels.get(field.closest('.mode-panel')) || [];
+      }
+      return SELECT_OPTIONS[optionsKey] || [];
+    }
+
+    function setSelectValue(trigger, option) {
+      SELECT_VALUES.set(trigger, option?.value || '');
+      const value = trigger.querySelector('.select-value');
+      if (value) value.textContent = option?.label || '';
+    }
+
+    function createSelect(field, optionsKey, onChange) {
       const trigger = field.querySelector('.select-trigger');
       if (!trigger) return;
       const wrapper = trigger.closest('.relative') || trigger.parentElement;
-      const options = SELECT_OPTIONS[optionsKey] || [];
-      let currentValue = options.find(opt => opt.label === trigger.querySelector('.select-value')?.textContent?.trim())?.value || options[0]?.value || '';
-	  trigger.disabled = options.length === 0;
+      const initialOptions = getFieldOptions(field, optionsKey);
+      const initialLabel = trigger.querySelector('.select-value')?.textContent?.trim();
+      const initialOption = initialOptions.find(opt => opt.value === SELECT_VALUES.get(trigger))
+        || initialOptions.find(opt => opt.label === initialLabel)
+        || initialOptions[0];
+      if (initialOption) setSelectValue(trigger, initialOption);
+      trigger.disabled = initialOptions.length === 0;
 
       trigger.addEventListener('click', e => {
         e.stopPropagation();
+        const options = getFieldOptions(field, optionsKey);
+        if (trigger.disabled || options.length === 0) return;
         if (openDropdown === wrapper) {
           closeDropdown();
           return;
@@ -552,14 +569,14 @@
         options.forEach(opt => {
           const item = document.createElement('button');
           item.type = 'button';
-          item.className = 'select-option' + (opt.value === currentValue ? ' select-option-active' : '');
+          item.className = 'select-option' + (opt.value === SELECT_VALUES.get(trigger) ? ' select-option-active' : '');
           item.textContent = opt.label;
           item.addEventListener('click', ev => {
             ev.stopPropagation();
-            currentValue = opt.value;
-            trigger.querySelector('.select-value').textContent = opt.label;
+            setSelectValue(trigger, opt);
             closeDropdown();
             updateCost();
+            if (onChange) onChange(opt.value);
           });
           menu.appendChild(item);
         });
@@ -595,38 +612,106 @@
         else if (labelText.includes('质量')) key = 'quality';
         else if (labelText.includes('背景')) key = 'background';
         else if (labelText.includes('输出格式')) key = 'format';
-        if (key) createSelect(field, key);
+        if (key) {
+          createSelect(field, key, key === 'api-key' ? () => loadModelsForPanel(panel) : null);
+        }
       });
     }
 
+    function getPanelField(panel, labelText) {
+      return $$('.image-field', panel).find(field => field.querySelector('.input-label')?.textContent.trim().includes(labelText));
+    }
+
+    function setModelStatus(panel, message, options = []) {
+      const field = getPanelField(panel, '模型');
+      const trigger = field?.querySelector('.select-trigger');
+      if (!trigger) return;
+
+      panelModels.set(panel, options);
+      trigger.disabled = options.length === 0;
+      if (options.length === 0) {
+        SELECT_VALUES.set(trigger, '');
+        const value = trigger.querySelector('.select-value');
+        if (value) value.textContent = message;
+        return;
+      }
+
+      const selected = options.find(option => option.value === preferredModel) || options[0];
+      setSelectValue(trigger, selected);
+    }
+
+    async function loadModelsForPanel(panel) {
+      const version = (modelRequestVersions.get(panel) || 0) + 1;
+      modelRequestVersions.set(panel, version);
+      const apiKey = getSelectedApiKey(panel);
+      if (!apiKey) {
+        setModelStatus(panel, '请选择 API 密钥');
+        return;
+      }
+
+      setModelStatus(panel, '正在加载模型…');
+      try {
+        const response = await fetch(new URL('/v1/models', window.location.origin).toString(), {
+          headers: {
+            'Authorization': 'Bearer ' + apiKey,
+            'Accept': 'application/json'
+          },
+          mode: 'cors',
+          credentials: 'omit',
+          cache: 'no-store'
+        });
+        if (!response.ok) throw new Error('模型列表请求失败');
+        const payload = await response.json();
+        const items = Array.isArray(payload?.data) ? payload.data : [];
+        const models = items
+          .map(item => typeof item?.id === 'string' ? item.id.trim() : '')
+          .filter(Boolean)
+          .map(id => ({ value: id, label: id }));
+
+        if (modelRequestVersions.get(panel) !== version) return;
+        if (models.length === 0) {
+          setModelStatus(panel, '该 API Key 暂无可用模型');
+          return;
+        }
+        setModelStatus(panel, '', models);
+      } catch (error) {
+        if (modelRequestVersions.get(panel) !== version) return;
+        setModelStatus(panel, '模型加载失败，请刷新重试');
+      }
+    }
+
     async function fetchAndPopulateApiKeys() {
+      const panels = [$('#panel-text'), $('#panel-image')].filter(Boolean);
+      panels.forEach(panel => setModelStatus(panel, '请在元欣 AI 菜单中打开'));
       if (!iframeState.isEmbedded || !iframeState.token) return;
 
       try {
-        const resp = await callSub2API('/api/v1/keys').catch(() => null);
+        const resp = await callSub2API('/api/v1/keys');
         const items = resp?.data?.items || resp?.data || [];
-        if (!Array.isArray(items) || items.length === 0) return;
+        if (!Array.isArray(items) || items.length === 0) {
+          panels.forEach(panel => setModelStatus(panel, '未找到可用 API 密钥'));
+          return;
+        }
 
         const apiKeys = items.map(item => ({
           value: cleanText(item.key),
           label: cleanText(item.name || item.key || '未命名密钥')
-        }));
+        })).filter(item => item.value);
 
-        if (apiKeys.length > 0) {
-          SELECT_OPTIONS['api-key'] = apiKeys;
+        if (apiKeys.length === 0) {
+          panels.forEach(panel => setModelStatus(panel, '未找到可用 API 密钥'));
+          return;
         }
 
-        $$('.select-trigger').forEach(trigger => {
-          const field = trigger.closest('.image-field');
-          if (!field) return;
-          const label = field.querySelector('.input-label');
-          if (!label) return;
-          if (label.textContent.trim().includes('API') || label.textContent.trim().includes('密钥')) {
-            trigger.querySelector('.select-value').textContent = SELECT_OPTIONS['api-key'][0]?.label || '';
-          }
+        SELECT_OPTIONS['api-key'] = apiKeys;
+
+        panels.forEach(panel => {
+          const keyField = getPanelField(panel, '密钥');
+          const keyTrigger = keyField?.querySelector('.select-trigger');
+          if (keyTrigger && apiKeys[0]) setSelectValue(keyTrigger, apiKeys[0]);
         });
       } catch (e) {
-        // Keep the key selector disabled when the API key request fails.
+        panels.forEach(panel => setModelStatus(panel, 'API 密钥加载失败，请刷新重试'));
       }
     }
 
@@ -634,6 +719,9 @@
       await fetchAndPopulateApiKeys();
       initPanelSelects($('#panel-text'));
       initPanelSelects($('#panel-image'));
+      [$('#panel-text'), $('#panel-image')].filter(Boolean).forEach(panel => {
+        if (getSelectedApiKey(panel)) loadModelsForPanel(panel);
+      });
     })();
   })();
 
@@ -1114,10 +1202,8 @@
     const label = field.querySelector('.input-label');
     if (!label) return null;
     if (!label.textContent.trim().includes('API') && !label.textContent.trim().includes('密钥')) return null;
-    const selectedLabel = trigger.querySelector('.select-value')?.textContent?.trim();
-    if (!selectedLabel) return null;
     const options = SELECT_OPTIONS['api-key'] || [];
-    const match = options.find(o => o.label === selectedLabel);
+    const match = options.find(o => o.value === SELECT_VALUES.get(trigger));
     return match ? match.value : null;
   }
 
@@ -1125,7 +1211,7 @@
     const textarea = panel.querySelector('textarea.input, textarea.prompt-textarea');
     const prompt = textarea ? textarea.value.trim() : '';
     const modelSelect = panel.querySelectorAll('.select-trigger');
-    let model = 'gpt-image-2';
+    let model = '';
     let quality = 'auto';
     let outputFormat = 'png';
     modelSelect.forEach(trigger => {
@@ -1135,7 +1221,7 @@
       if (!lbl) return;
       const txt = lbl.textContent.trim();
       const val = trigger.querySelector('.select-value')?.textContent?.trim() || '';
-      if (txt.includes('模型')) model = SELECT_OPTIONS['model']?.find(o => o.label === val)?.value || model;
+      if (txt.includes('模型')) model = SELECT_VALUES.get(trigger) || '';
       if (txt.includes('质量')) quality = SELECT_OPTIONS['quality']?.find(o => o.label === val)?.value || quality;
       if (txt.includes('输出格式')) outputFormat = SELECT_OPTIONS['format']?.find(o => o.label === val)?.value || outputFormat;
     });
@@ -1272,6 +1358,11 @@
           showToast('请输入提示词', 'warning');
           const ta = panel.querySelector('textarea.input, textarea.prompt-textarea');
           if (ta) ta.focus();
+          return;
+        }
+
+        if (!model) {
+          showToast('请等待模型列表加载完成，或重新选择 API 密钥', 'warning');
           return;
         }
 
