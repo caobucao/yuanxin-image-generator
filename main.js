@@ -331,28 +331,28 @@
 
   const SIZE_MATRIX = {
     '1:1': {
-      '1k': [1024, 1024],
-      '2k': [2048, 2048],
-      '4k': [4096, 4096]
+      '1k': [1920, 1920],
+      '2k': [2560, 2560],
+      '4k': [3840, 3840]
     },
     '4:3': {
-      '1k': [1365, 1024],
-      '2k': [2730, 2048],
-      '4k': [5461, 4096]
+      '1k': [1920, 1440],
+      '2k': [2560, 1920],
+      '4k': [3840, 2880]
     },
     '3:4': {
-      '1k': [1024, 1365],
-      '2k': [2048, 2730],
-      '4k': [4096, 5461]
+      '1k': [1440, 1920],
+      '2k': [1920, 2560],
+      '4k': [2880, 3840]
     },
     '16:9': {
-      '1k': [1536, 864],
-      '2k': [2048, 1152],
+      '1k': [1920, 1080],
+      '2k': [2560, 1440],
       '4k': [3840, 2160]
     },
     '9:16': {
-      '1k': [864, 1536],
-      '2k': [1152, 2048],
+      '1k': [1080, 1920],
+      '2k': [1440, 2560],
       '4k': [2160, 3840]
     }
   };
@@ -377,8 +377,11 @@
     if (normalized.startsWith('gpt-image') || normalized.startsWith('chatgpt-image')) {
       return {
         supportsSize: true,
-        supportedSizes: ['1024x1024', '1536x1024', '1024x1536'],
-        maxResolution: 1536
+        supportsCustomSize: true,
+        supportedSizes: Object.values(SIZE_MATRIX)
+          .flatMap(tiers => Object.values(tiers))
+          .map(([width, height]) => `${width}x${height}`),
+        maxResolution: 8192
       };
     }
     
@@ -453,6 +456,18 @@
     }
     
     if (capabilities.supportedSizes.includes(sizeIntent.size)) {
+      tool.size = sizeIntent.size;
+      return tool;
+    }
+
+    // The current image models accept custom sizes below the upstream limit.
+    // Keep those dimensions intact instead of applying the legacy 1536px fallback.
+    if (
+      capabilities.supportsCustomSize &&
+      sizeIntent.width > 0 &&
+      sizeIntent.height > 0 &&
+      Math.max(sizeIntent.width, sizeIntent.height) <= capabilities.maxResolution
+    ) {
       tool.size = sizeIntent.size;
       return tool;
     }
@@ -1350,7 +1365,8 @@
             imagesHTML += '<div class="result-image-wrap" data-index="' + idx + '"><img src="' + dataURL + '" alt="生成图片 ' + badge + '" loading="lazy" class="result-image" data-action="preview"><span class="result-badge">' + badge + '</span><div class="result-actions"><button type="button" class="result-action-btn" data-action="download" data-index="' + idx + '" title="下载"><svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg></button><button type="button" class="result-action-btn" data-action="preview" data-index="' + idx + '" title="放大预览"><svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607zM10.5 7.5v6m3-3h-6"/></svg></button></div></div>';
           });
 
-          canvas.innerHTML = '<div class="gen-results"><div class="gen-result-head"><div><h3>' + headTitle + '</h3><p>' + headDesc + '</p></div><span class="gen-status">完成 · ' + timeStr + '</span></div><div class="gen-multi-preview">' + imagesHTML + '</div></div>';
+          const previewClass = successfulResults.length === 1 ? 'gen-single-preview' : 'gen-multi-preview';
+          canvas.innerHTML = '<div class="gen-results"><div class="gen-result-head"><div><h3>' + headTitle + '</h3><p>' + headDesc + '</p></div><span class="gen-status">完成 · ' + timeStr + '</span></div><div class="' + previewClass + '">' + imagesHTML + '</div></div>';
 
           const previewImages = canvas.querySelectorAll('.result-image[data-action="preview"], .result-action-btn[data-action="preview"]');
           previewImages.forEach(el => {
