@@ -160,7 +160,12 @@ h3 {
   color: #0f766e;
   font-size: 13px;
   font-weight: 700;
+  text-decoration: none;
   white-space: nowrap;
+}
+
+.app-brand:hover {
+  color: #0d9488;
 }
 
 .app-brand img {
@@ -177,6 +182,39 @@ h3 {
   align-items: center;
   min-width: 0;
   overflow-x: auto;
+}
+
+.console-link {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-left: auto;
+  border: 1px solid rgba(20, 184, 166, 0.35);
+  border-radius: 9px;
+  padding: 7px 11px;
+  background: rgba(240, 253, 250, 0.82);
+  color: #0f766e;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease,
+    transform 0.2s ease;
+}
+
+.console-link:hover {
+  border-color: rgba(13, 148, 136, 0.55);
+  background: rgba(204, 251, 241, 0.9);
+  color: #0d9488;
+  transform: translateY(-1px);
+}
+
+.app-brand:focus-visible,
+.console-link:focus-visible {
+  outline: 2px solid #0d9488;
+  outline-offset: 3px;
 }
 
 .image-tab {
@@ -2071,6 +2109,23 @@ h3 {
 [data-theme="dark"] .image-tab-active {
   border-color: #2dd4bf;
   color: #2dd4bf;
+}
+
+[data-theme="dark"] .console-link {
+  border-color: rgba(45, 212, 191, 0.35);
+  background: rgba(15, 118, 110, 0.2);
+  color: #5eead4;
+}
+
+[data-theme="dark"] .console-link:hover {
+  border-color: rgba(45, 212, 191, 0.58);
+  background: rgba(15, 118, 110, 0.34);
+  color: #99f6e4;
+}
+
+[data-theme="dark"] .app-brand:focus-visible,
+[data-theme="dark"] .console-link:focus-visible {
+  outline-color: #2dd4bf;
 }
 
 [data-theme="dark"] .image-controls {
