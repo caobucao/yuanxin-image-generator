@@ -501,7 +501,8 @@
 
 
   const SELECT_OPTIONS = {
-	'api-key': [],
+      'image-api-key': [],
+      'polish-api-key': [],
       'quality': [
         { value: 'auto', label: '自动' },
         { value: 'low', label: '低' },
@@ -574,8 +575,9 @@
     });
 
     function getFieldOptions(field, optionsKey) {
-      if (optionsKey === 'model') {
-        return panelModels.get(field.closest('.mode-panel')) || [];
+      if (optionsKey === 'image-model' || optionsKey === 'polish-model') {
+        const models = panelModels.get(field.closest('.mode-panel')) || {};
+        return models[optionsKey === 'polish-model' ? 'polish' : 'image'] || [];
       }
       return SELECT_OPTIONS[optionsKey] || [];
     }
@@ -661,28 +663,34 @@
         const label = field.querySelector('.input-label');
         if (!label) return;
         const labelText = label.textContent.trim();
-        let key = '';
-        if (labelText.includes('API') || labelText.includes('密钥')) key = 'api-key';
-        else if (labelText.includes('模型')) key = 'model';
-        else if (labelText.includes('质量')) key = 'quality';
-        else if (labelText.includes('背景')) key = 'background';
-        else if (labelText.includes('输出格式')) key = 'format';
+        let key = field.dataset.selectKey || '';
+        if (!key && (labelText.includes('API') || labelText.includes('密钥'))) key = 'image-api-key';
+        else if (!key && labelText.includes('模型')) key = 'image-model';
+        else if (!key && labelText.includes('质量')) key = 'quality';
+        else if (!key && labelText.includes('背景')) key = 'background';
+        else if (!key && labelText.includes('输出格式')) key = 'format';
         if (key) {
-          createSelect(field, key, key === 'api-key' ? () => loadModelsForPanel(panel) : null);
+          const modelType = key.startsWith('polish-') ? 'polish' : 'image';
+          const onChange = key === 'image-api-key' || key === 'polish-api-key'
+            ? () => loadModelsForPanel(panel, modelType)
+            : null;
+          createSelect(field, key, onChange);
         }
       });
     }
 
-    function getPanelField(panel, labelText) {
-      return $$('.image-field', panel).find(field => field.querySelector('.input-label')?.textContent.trim().includes(labelText));
+    function getPanelField(panel, selectKey) {
+      return panel.querySelector(`[data-select-key="${selectKey}"]`);
     }
 
-    function setModelStatus(panel, message, options = []) {
-      const field = getPanelField(panel, '模型');
+    function setModelStatus(panel, modelType, message, options = []) {
+      const field = getPanelField(panel, modelType + '-model');
       const trigger = field?.querySelector('.select-trigger');
       if (!trigger) return;
 
-      panelModels.set(panel, options);
+      const models = panelModels.get(panel) || {};
+      models[modelType] = options;
+      panelModels.set(panel, models);
       trigger.disabled = options.length === 0;
       if (options.length === 0) {
         SELECT_VALUES.set(trigger, '');
@@ -691,20 +699,24 @@
         return;
       }
 
-      const selected = options.find(option => option.value === preferredModel) || options[0];
+      const selected = modelType === 'image'
+        ? options.find(option => option.value === preferredModel) || options[0]
+        : options[0];
       setSelectValue(trigger, selected);
     }
 
-    async function loadModelsForPanel(panel) {
-      const version = (modelRequestVersions.get(panel) || 0) + 1;
-      modelRequestVersions.set(panel, version);
-      const apiKey = getSelectedApiKey(panel);
+    async function loadModelsForPanel(panel, modelType = 'image') {
+      const versions = modelRequestVersions.get(panel) || {};
+      const version = (versions[modelType] || 0) + 1;
+      versions[modelType] = version;
+      modelRequestVersions.set(panel, versions);
+      const apiKey = getSelectedApiKey(panel, modelType);
       if (!apiKey) {
-        setModelStatus(panel, '请选择 API 密钥');
+        setModelStatus(panel, modelType, '请选择 API 密钥');
         return;
       }
 
-      setModelStatus(panel, '正在加载模型…');
+      setModelStatus(panel, modelType, '正在加载模型…');
       try {
         const response = await fetch(new URL('/v1/models', SUB2API_BASE_URL).toString(), {
           headers: {
@@ -723,15 +735,15 @@
           .filter(Boolean)
           .map(id => ({ value: id, label: id }));
 
-        if (modelRequestVersions.get(panel) !== version) return;
+        if (modelRequestVersions.get(panel)?.[modelType] !== version) return;
         if (models.length === 0) {
-          setModelStatus(panel, '该 API Key 暂无可用模型');
+          setModelStatus(panel, modelType, '该 API Key 暂无可用模型');
           return;
         }
-        setModelStatus(panel, '', models);
+        setModelStatus(panel, modelType, '', models);
       } catch (error) {
-        if (modelRequestVersions.get(panel) !== version) return;
-        setModelStatus(panel, '模型加载失败，请刷新重试');
+        if (modelRequestVersions.get(panel)?.[modelType] !== version) return;
+        setModelStatus(panel, modelType, '模型加载失败，请刷新重试');
       }
     }
 
@@ -768,65 +780,87 @@
       return items;
     }
 
+    function setApiKeyStatus(panel, modelType, message, options = []) {
+      const field = getPanelField(panel, modelType + '-api-key');
+      const trigger = field?.querySelector('.select-trigger');
+      if (!trigger) return;
+      trigger.disabled = options.length === 0;
+      if (options.length === 0) {
+        SELECT_VALUES.set(trigger, '');
+        const value = trigger.querySelector('.select-value');
+        if (value) value.textContent = message;
+        return;
+      }
+      setSelectValue(trigger, options[0]);
+    }
+
+    async function fetchKeyOptionsForGroups(groups) {
+      if (groups.length === 0) return { options: [], failed: false, allFailed: false };
+      const results = await Promise.allSettled(groups.map(group => fetchKeysForGroup(group.id)));
+      const successful = results.filter(result => result.status === 'fulfilled');
+      const items = successful.flatMap(result => result.value);
+      const uniqueKeys = new Map();
+      items.forEach(item => {
+        const value = cleanText(item?.key);
+        if (!value || (item?.status && item.status !== 'active') || uniqueKeys.has(value)) return;
+        uniqueKeys.set(value, {
+          value,
+          label: cleanText(item.name || item.key || '未命名密钥')
+        });
+      });
+      return {
+        options: Array.from(uniqueKeys.values()),
+        failed: results.some(result => result.status === 'rejected'),
+        allFailed: successful.length === 0
+      };
+    }
+
     async function fetchAndPopulateApiKeys() {
       const panels = [$('#panel-text'), $('#panel-image')].filter(Boolean);
-      panels.forEach(panel => setModelStatus(panel, '请在元欣 AI 菜单中打开'));
+      panels.forEach(panel => {
+        setModelStatus(panel, 'image', '请在元欣 AI 菜单中打开');
+        setModelStatus(panel, 'polish', '请在元欣 AI 菜单中打开');
+      });
       if (!iframeState.isEmbedded || !iframeState.token) return;
 
       try {
         const groupsResponse = await callSub2API('/api/v1/groups/available');
-        const imageGroups = getResponseItems(groupsResponse)
-          .filter(group => group?.allow_image_generation === true && Number.isFinite(Number(group?.id)))
+        const groups = getResponseItems(groupsResponse)
+          .filter(group => Number.isFinite(Number(group?.id)))
           .filter((group, index, groups) => groups.findIndex(item => String(item.id) === String(group.id)) === index);
+        const groupSets = {
+          image: groups.filter(group => group?.allow_image_generation === true),
+          polish: groups.filter(group => group?.allow_image_generation !== true)
+        };
+        const results = await Promise.all(['image', 'polish'].map(async modelType => ({
+          modelType,
+          ...await fetchKeyOptionsForGroups(groupSets[modelType])
+        })));
 
-        if (imageGroups.length === 0) {
-          panels.forEach(panel => setModelStatus(panel, '未找到支持图片生成的分组'));
-          return;
-        }
-
-        const groupResults = await Promise.allSettled(
-          imageGroups.map(group => fetchKeysForGroup(group.id))
-        );
-        const successfulResults = groupResults.filter(result => result.status === 'fulfilled');
-        if (successfulResults.length === 0) {
-          panels.forEach(panel => setModelStatus(panel, '生图分组密钥加载失败，请刷新重试'));
-          return;
-        }
-
-        const items = successfulResults.flatMap(result => result.value);
-        if (groupResults.some(result => result.status === 'rejected')) {
-          showToast('部分生图分组密钥加载失败', 'error');
-        }
-        if (items.length === 0) {
-          panels.forEach(panel => setModelStatus(panel, '未找到可用 API 密钥'));
-          return;
-        }
-
-        const uniqueKeys = new Map();
-        items.forEach(item => {
-          const value = cleanText(item?.key);
-          if (!value || (item?.status && item.status !== 'active') || uniqueKeys.has(value)) return;
-          uniqueKeys.set(value, {
-            value,
-            label: cleanText(item.name || item.key || '未命名密钥')
-          });
-        });
-        const apiKeys = Array.from(uniqueKeys.values());
-
-        if (apiKeys.length === 0) {
-          panels.forEach(panel => setModelStatus(panel, '未找到可用 API 密钥'));
-          return;
-        }
-
-        SELECT_OPTIONS['api-key'] = apiKeys;
-
-        panels.forEach(panel => {
-          const keyField = getPanelField(panel, '密钥');
-          const keyTrigger = keyField?.querySelector('.select-trigger');
-          if (keyTrigger && apiKeys[0]) setSelectValue(keyTrigger, apiKeys[0]);
+        results.forEach(({ modelType, options, failed, allFailed }) => {
+          SELECT_OPTIONS[modelType + '-api-key'] = options;
+          const noGroupsMessage = modelType === 'image'
+            ? '未找到支持图片生成的分组'
+            : '未找到非生图分组';
+          const errorMessage = modelType === 'image'
+            ? '生图分组密钥加载失败，请刷新重试'
+            : '润色分组密钥加载失败，请刷新重试';
+          const emptyMessage = modelType === 'image'
+            ? '未找到可用生图密钥'
+            : '未找到可用润色密钥';
+          const message = allFailed ? errorMessage
+            : options.length ? ''
+              : groupSets[modelType].length ? emptyMessage : noGroupsMessage;
+          panels.forEach(panel => setApiKeyStatus(panel, modelType, message, options));
+          if (failed) {
+            showToast(modelType === 'image' ? '部分生图分组密钥加载失败' : '部分润色分组密钥加载失败', 'error');
+          }
         });
       } catch (e) {
-        panels.forEach(panel => setModelStatus(panel, 'API 密钥加载失败，请刷新重试'));
+        panels.forEach(panel => {
+          setApiKeyStatus(panel, 'image', 'API 密钥加载失败，请刷新重试');
+          setApiKeyStatus(panel, 'polish', 'API 密钥加载失败，请刷新重试');
+        });
       }
     }
 
@@ -835,7 +869,8 @@
       initPanelSelects($('#panel-text'));
       initPanelSelects($('#panel-image'));
       [$('#panel-text'), $('#panel-image')].filter(Boolean).forEach(panel => {
-        if (getSelectedApiKey(panel)) loadModelsForPanel(panel);
+        if (getSelectedApiKey(panel, 'image')) loadModelsForPanel(panel, 'image');
+        if (getSelectedApiKey(panel, 'polish')) loadModelsForPanel(panel, 'polish');
       });
     })();
   })();
@@ -1125,6 +1160,36 @@
     return { imageB64: first.b64_json, revisedPrompt: first.revised_prompt || '' };
   }
 
+  async function requestTextAPI(baseURL, apiKey, model, prompt) {
+    const response = await fetch(baseURL + '/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + apiKey,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: prompt }]
+      })
+    });
+    if (!response.ok) {
+      const errText = await response.text();
+      let msg = 'HTTP ' + response.status;
+      try { msg = JSON.parse(errText).error?.message || msg; } catch {}
+      const err = new Error(msg);
+      err.httpStatus = response.status;
+      throw err;
+    }
+    const data = await response.json();
+    const content = data.choices?.[0]?.message?.content ?? data.choices?.[0]?.text;
+    const text = Array.isArray(content)
+      ? content.map(part => typeof part === 'string' ? part : part?.text || '').join('')
+      : String(content || '');
+    if (!text.trim()) throw new Error('润色接口未返回有效内容');
+    return text.trim();
+  }
+
   async function generateWithConcurrency(tasks, maxConcurrent, onProgress) {
     const results = new Array(tasks.length);
     let completedCount = 0;
@@ -1165,24 +1230,27 @@
     return results;
   }
 
-  function getSelectedApiKey(panel) {
-    const trigger = panel.querySelector('.select-trigger');
+  function getSelectedApiKey(panel, modelType = 'image') {
+    const field = panel.querySelector(`[data-select-key="${modelType}-api-key"]`);
+    const trigger = field?.querySelector('.select-trigger');
     if (!trigger) return null;
-    const field = trigger.closest('.image-field');
-    if (!field) return null;
-    const label = field.querySelector('.input-label');
-    if (!label) return null;
-    if (!label.textContent.trim().includes('API') && !label.textContent.trim().includes('密钥')) return null;
-    const options = SELECT_OPTIONS['api-key'] || [];
+    const options = SELECT_OPTIONS[modelType + '-api-key'] || [];
     const match = options.find(o => o.value === SELECT_VALUES.get(trigger));
     return match ? match.value : null;
+  }
+
+  function getSelectedModel(panel, modelType = 'image') {
+    const field = panel.querySelector(`[data-select-key="${modelType}-model"]`);
+    const trigger = field?.querySelector('.select-trigger');
+    return trigger ? SELECT_VALUES.get(trigger) || '' : '';
   }
 
   function getPanelParams(panel) {
     const textarea = panel.querySelector('textarea.input, textarea.prompt-textarea');
     const prompt = textarea ? textarea.value.trim() : '';
     const modelSelect = panel.querySelectorAll('.select-trigger');
-    let model = '';
+    const model = getSelectedModel(panel, 'image');
+    const polishModel = getSelectedModel(panel, 'polish');
     let quality = 'auto';
     let outputFormat = 'png';
     modelSelect.forEach(trigger => {
@@ -1192,7 +1260,6 @@
       if (!lbl) return;
       const txt = lbl.textContent.trim();
       const val = trigger.querySelector('.select-value')?.textContent?.trim() || '';
-      if (txt.includes('模型')) model = SELECT_VALUES.get(trigger) || '';
       if (txt.includes('质量')) quality = SELECT_OPTIONS['quality']?.find(o => o.label === val)?.value || quality;
       if (txt.includes('输出格式')) outputFormat = SELECT_OPTIONS['format']?.find(o => o.label === val)?.value || outputFormat;
     });
@@ -1207,7 +1274,7 @@
     
     const range = panel.querySelector('.image-range');
     const count = range ? parseInt(range.value) || 1 : 1;
-    return { prompt, model, quality, outputFormat, sizeIntent, ratio, resolutionTier, count };
+    return { prompt, model, polishModel, quality, outputFormat, sizeIntent, ratio, resolutionTier, count };
   }
 
   async function textToImage({ prompt, baseURL, apiKey, imageModel, sizeIntent, quality, outputFormat, onProgress }) {
@@ -1251,6 +1318,53 @@
   }
 
   (() => {
+    $$('.prompt-polish-button').forEach(button => {
+      button.addEventListener('click', async () => {
+        const panel = button.closest('.mode-panel');
+        const textarea = panel?.querySelector('textarea.input, textarea.prompt-textarea');
+        if (!panel || !textarea) return;
+        const prompt = textarea.value.trim();
+        if (!prompt) {
+          showToast('请先输入提示词', 'warning');
+          textarea.focus();
+          return;
+        }
+
+        const apiKey = getSelectedApiKey(panel, 'polish');
+        const model = getSelectedModel(panel, 'polish');
+        if (!apiKey) {
+          showToast('请选择润色模型 API 密钥', 'warning');
+          return;
+        }
+        if (!model) {
+          showToast('请选择润色模型', 'warning');
+          return;
+        }
+
+        button.disabled = true;
+        const originalText = button.textContent;
+        button.textContent = '润色中…';
+        try {
+          const polished = await requestTextAPI(
+            SUB2API_BASE_URL,
+            apiKey,
+            model,
+            '为这段生图提示词润色，只给润色结果，不要多余的可选项，纯文字：\n' + prompt
+          );
+          textarea.value = polished;
+          textarea.dispatchEvent(new Event('input', { bubbles: true }));
+          showToast('提示词润色完成', 'success');
+        } catch (error) {
+          showToast('提示词润色失败：' + (error.message || '请稍后重试'), 'error');
+        } finally {
+          button.disabled = false;
+          button.textContent = originalText;
+        }
+      });
+    });
+  })();
+
+  (() => {
     function getFormatMime(fmt) {
       return fmt === 'jpeg' ? 'image/jpeg' : fmt === 'webp' ? 'image/webp' : 'image/png';
     }
@@ -1273,7 +1387,7 @@
           return;
         }
 
-        const apiKey = getSelectedApiKey(panel);
+        const apiKey = getSelectedApiKey(panel, 'image');
         if (!apiKey) {
           showToast('请选择 API 密钥', 'warning');
           return;
@@ -1401,8 +1515,8 @@
           });
 
           const baseTimestamp = Date.now();
-          successfulResults.forEach((result, idx) => {
-            saveToHistory({
+          for (const [idx, result] of successfulResults.entries()) {
+            await saveToHistory({
               id: baseTimestamp + idx,
               mode: mode === 'image' ? '图生图' : '文生图',
               prompt: prompt.substring(0, 60),
@@ -1413,7 +1527,7 @@
               timestamp: now.toISOString(),
               thumbnail: 'data:' + mimeType + ';base64,' + result.imageB64
             });
-          });
+          }
 
         } catch (err) {
           if (timerInterval) clearInterval(timerInterval);
@@ -1483,29 +1597,40 @@
   }
 
   const HISTORY_KEY = 'image_gen_history';
+  const HISTORY_DB_NAME = 'yuanxin_image_generator_history';
+  const HISTORY_DB_VERSION = 1;
+  const HISTORY_STORE_NAME = 'history';
+  let historyDbPromise = null;
 
-  function getHistory() {
+  function sortHistory(history) {
+    return history.sort((a, b) => {
+      const aId = Number(a?.id) || 0;
+      const bId = Number(b?.id) || 0;
+      return bId - aId;
+    });
+  }
+
+  function readLegacyHistory() {
     try {
-      return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+      const raw = localStorage.getItem(HISTORY_KEY);
+      const history = raw ? JSON.parse(raw) : [];
+      return Array.isArray(history) ? sortHistory(history) : [];
     } catch (e) {
       return [];
     }
   }
 
-  function saveToHistory(entry) {
-    const history = getHistory();
-    history.unshift(entry);
+  function saveLegacyHistory(history) {
+    const pending = [...history];
 
-    let saved = false;
-
-    while (!saved) {
+    while (pending.length > 0) {
       try {
-        localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
-        saved = true;
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(pending));
+        return true;
       } catch (e) {
         if (e.name === 'QuotaExceededError' || e.code === 22) {
-          if (history.length > 1) {
-            history.pop();
+          if (pending.length > 1) {
+            pending.pop();
           } else {
             break;
           }
@@ -1515,21 +1640,191 @@
       }
     }
 
-    renderHistory();
+    return false;
   }
 
-  function clearHistory() {
-    localStorage.removeItem(HISTORY_KEY);
-    renderHistory();
+  function openHistoryDB() {
+    if (historyDbPromise) return historyDbPromise;
+
+    if (!window.indexedDB) {
+      return Promise.reject(new Error('IndexedDB is not supported'));
+    }
+
+    historyDbPromise = new Promise((resolve, reject) => {
+      const request = window.indexedDB.open(HISTORY_DB_NAME, HISTORY_DB_VERSION);
+
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(HISTORY_STORE_NAME)) {
+          db.createObjectStore(HISTORY_STORE_NAME, { keyPath: 'id' });
+        }
+      };
+
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
+
+      request.onerror = () => {
+        reject(request.error || new Error('Failed to open history database'));
+      };
+    }).catch(error => {
+      historyDbPromise = null;
+      throw error;
+    });
+
+    return historyDbPromise;
   }
 
-  function renderHistory() {
+  async function readIndexedHistory() {
+    const db = await openHistoryDB();
+
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(HISTORY_STORE_NAME, 'readonly');
+      const request = transaction.objectStore(HISTORY_STORE_NAME).getAll();
+
+      request.onsuccess = () => {
+        resolve(sortHistory(Array.isArray(request.result) ? request.result : []));
+      };
+      request.onerror = () => {
+        reject(request.error || new Error('Failed to read history'));
+      };
+      transaction.onerror = () => {
+        reject(transaction.error || new Error('Failed to read history'));
+      };
+    });
+  }
+
+  async function putIndexedHistory(entry) {
+    const db = await openHistoryDB();
+
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(HISTORY_STORE_NAME, 'readwrite');
+      transaction.objectStore(HISTORY_STORE_NAME).put(entry);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => {
+        reject(transaction.error || new Error('Failed to save history'));
+      };
+      transaction.onabort = () => {
+        reject(transaction.error || new Error('Failed to save history'));
+      };
+    });
+  }
+
+  async function replaceIndexedHistory(history) {
+    const db = await openHistoryDB();
+
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(HISTORY_STORE_NAME, 'readwrite');
+      const store = transaction.objectStore(HISTORY_STORE_NAME);
+
+      try {
+        store.clear();
+        history.forEach(entry => store.put(entry));
+      } catch (error) {
+        reject(error);
+        return;
+      }
+
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => {
+        reject(transaction.error || new Error('Failed to migrate history'));
+      };
+      transaction.onabort = () => {
+        reject(transaction.error || new Error('Failed to migrate history'));
+      };
+    });
+  }
+
+  async function clearIndexedHistory() {
+    const db = await openHistoryDB();
+
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(HISTORY_STORE_NAME, 'readwrite');
+      transaction.objectStore(HISTORY_STORE_NAME).clear();
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => {
+        reject(transaction.error || new Error('Failed to clear history'));
+      };
+      transaction.onabort = () => {
+        reject(transaction.error || new Error('Failed to clear history'));
+      };
+    });
+  }
+
+  async function getHistory() {
+    try {
+      const history = await readIndexedHistory();
+
+      if (history.length > 0) {
+        return history;
+      }
+
+      const legacyHistory = readLegacyHistory();
+      if (legacyHistory.length > 0) {
+        await replaceIndexedHistory(legacyHistory);
+        localStorage.removeItem(HISTORY_KEY);
+        return legacyHistory;
+      }
+
+      return [];
+    } catch (e) {
+      return readLegacyHistory();
+    }
+  }
+
+  async function saveToHistory(entry) {
+    const history = await getHistory();
+    history.unshift(entry);
+
+    try {
+      await putIndexedHistory(entry);
+      localStorage.removeItem(HISTORY_KEY);
+    } catch (e) {
+      saveLegacyHistory(history);
+    }
+
+    await renderHistory();
+  }
+
+  async function clearHistory() {
+    try {
+      await clearIndexedHistory();
+    } catch (e) {
+      // Keep the localStorage cleanup below as a fallback for older browsers.
+    }
+
+    try {
+      localStorage.removeItem(HISTORY_KEY);
+    } catch (e) {
+      // Ignore cleanup errors.
+    }
+
+    await renderHistory();
+  }
+
+  async function deleteHistoryEntry(id) {
+    const history = await getHistory();
+    const updated = history.filter(historyEntry => String(historyEntry.id) !== String(id));
+
+    try {
+      await replaceIndexedHistory(updated);
+      localStorage.removeItem(HISTORY_KEY);
+    } catch (e) {
+      saveLegacyHistory(updated);
+    }
+
+    await renderHistory();
+  }
+
+  async function renderHistory() {
     const panel = $('#panel-history');
     if (!panel) return;
     const list = $('.history-list', panel);
     if (!list) return;
 
-    const history = getHistory();
+    const history = await getHistory();
 
     if (history.length === 0) {
       list.innerHTML = '<div class="history-empty" style="grid-column:1/-1"><div class="image-empty-icon"><svg class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></div><h3>暂无记录</h3><p>生成图片后记录将显示在这里</p></div>';
@@ -1561,14 +1856,10 @@
     });
 
     $$('.history-delete', list).forEach(btn => {
-      btn.addEventListener('click', e => {
+      btn.addEventListener('click', async e => {
         e.stopPropagation();
         const id = parseInt(btn.dataset.id);
-        const updated = getHistory().filter(h => h.id !== id);
-        try {
-          localStorage.setItem(HISTORY_KEY, JSON.stringify(updated));
-        } catch (err) { /* ignore */ }
-        renderHistory();
+        await deleteHistoryEntry(id);
         showToast('记录已删除', 'info');
       });
     });
@@ -1585,13 +1876,13 @@
       clearBtn.className = 'history-clear-btn';
       clearBtn.textContent = '清空记录';
       clearBtn.addEventListener('click', async () => {
-        if (getHistory().length === 0) {
+        if ((await getHistory()).length === 0) {
           showToast('暂无记录可清空', 'info');
           return;
         }
         const confirmed = await showConfirm('清空记录', '确认清空所有历史记录吗？清空后将无法恢复');
         if (confirmed) {
-          clearHistory();
+          await clearHistory();
           showToast('记录已清空', 'success');
         }
       });
